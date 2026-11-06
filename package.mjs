@@ -32,6 +32,7 @@ import { compileLauncher } from './launcher.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const electronVersion = require('electron/package.json').version;
+const Commands = require('./commands.js');
 
 function option(name, fallback) {
   const at = process.argv.indexOf(`--${name}`);
@@ -53,6 +54,13 @@ for (const key of ['name', 'id', 'envPrefix', 'scheme', 'icon']) {
   if (!config[key]) fail(`the config needs "${key}"`);
 }
 if (!config.package && !config.web) fail('the config needs "package" (a Python package holding the page) or "web" (the page)');
+// The app's commands (commands.js): each a script inside the page.
+let commands = [];
+try {
+  commands = Commands.read(config);
+} catch (error) {
+  fail(error.message);
+}
 
 // The build this is: CLAERBOUT_BUILD, else the commit (the deploy's
 // GITHUB_SHA, or the working directory's HEAD), else "local". It is the
@@ -124,6 +132,9 @@ if (pythonsOffered.includes('uv') && !existsSync(path.join(web, config.setupPage
 // Top-level entries of the site that are not part of the page (the
 // install line and the app download live beside it).
 const webExclude = Array.isArray(config.webExclude) ? config.webExclude : ['install', 'app'];
+for (const command of commands) {
+  if (!existsSync(path.join(web, command.main))) fail(`the ${command.name} command's script is not in the page: ${path.join(web, command.main)}`);
+}
 
 const archs = String(option('arch', process.arch)).split(',');
 const zipTo = option('zip', null);
@@ -279,6 +290,17 @@ for (const arch of archs) {
   renameSync(path.join(contents, 'MacOS', config.name), path.join(contents, 'MacOS', `${config.name} Electron`));
   compileLauncher({ arch, out: path.join(contents, 'MacOS', config.name), scratch: build });
   cpSync(path.join(here, 'complete.sh'), path.join(contents, 'Resources', 'complete.sh'));
+  // The app's commands: a bin script each, and the script that links them
+  // onto PATH (the install line runs it; so does --install below).
+  if (commands.length) {
+    const pageDir = packageDir ? path.join('python', config.package, 'web') : 'web';
+    const binDir = path.join(contents, 'Resources', 'bin');
+    mkdirSync(binDir);
+    for (const command of commands) {
+      writeFileSync(path.join(binDir, command.name), Commands.script({ appName: config.name, name: command.name, main: command.main, pageDir }), { mode: 0o755 });
+    }
+    cpSync(path.join(here, 'link-commands.sh'), path.join(contents, 'Resources', 'link-commands.sh'));
+  }
   // Signatures for what the packager renamed (the helper apps) and the
   // outer bundle, as it ships: without the framework, which keeps
   // Electron's own signature wherever it comes from. Only on Apple
@@ -347,6 +369,7 @@ for (const arch of archs) {
     rmSync(installTo, { recursive: true, force: true });
     renameSync(incoming, installTo);
     console.log(`installed ${installTo}`);
+    if (commands.length) execFileSync(path.join(installTo, 'Contents', 'Resources', 'link-commands.sh'), [installTo], { stdio: 'inherit' });
   }
 }
 

@@ -24,7 +24,8 @@
 # Overrides, for testing: @PREFIX@_SITE (a URL or a local folder holding
 # app/@NAME@-<arch>.zip), @PREFIX@_APP (the .app to write), @PREFIX@_SIBLINGS
 # (folders to look in for a sibling, instead of the Applications folders;
-# empty means none), ELECTRON_MIRROR (where Electron's releases are).
+# empty means none), @PREFIX@_BIN (the folder the app's commands are
+# linked into), ELECTRON_MIRROR (where Electron's releases are).
 set -euo pipefail
 
 site="${@PREFIX@_SITE:-@SITE@}"
@@ -127,3 +128,12 @@ echo "@NAME@: getting Electron (shared with another Claerbout app if one has it,
 rm -rf "$app"
 mv "$new" "$app" || die "could not move @NAME@ into place — run this again."
 echo "@NAME@: installed $app — open it from $(dirname "$app")."
+
+# The app's commands, if it has any (Contents/Resources/bin): a link to
+# each on PATH, by the script the app carries (README.md, Commands).
+# @PREFIX@_BIN names the folder for the links instead of its choice.
+if [ -x "$app/Contents/Resources/link-commands.sh" ]; then
+    if [ -n "${@PREFIX@_BIN:-}" ]; then export CLAERBOUT_BIN="$@PREFIX@_BIN"; fi
+    "$app/Contents/Resources/link-commands.sh" "$app" \
+        || echo "@NAME@: its command is not on PATH; run $app/Contents/Resources/link-commands.sh \"$app\" to put it there." >&2
+fi

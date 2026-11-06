@@ -95,6 +95,7 @@ copies it into the bundle as `app.json`.
 | `copyright` | For the bundle's Info.plist. |
 | `documentTypes` | Finder's Open With: `name`, `role`, `rank` (`Alternate` unless you mean to take the type), and `contentTypes` (UTIs) or `extensions`. |
 | `defaultFor` | `{name, extensions}`: the app menu's Make `<Name>` the Default Editor… (below), for these extensions (`["rs", "go", …]`, dots optional; each should be one `documentTypes` claims). `name` (`"code"`) is what the ask calls them. Absent, no item; a checkout never has one. Since 0.2.14. |
+| `commands` | `[{name, main}]`: commands the installed app puts on PATH (below), each a script inside the page (`main`, relative to the page's folder: `"cli/plass.mjs"`) run by the app's own Electron as Node under the command's `name` (`"plass"`). Since 0.2.22. |
 | `site` | The URL the install line downloads from (`https://knuth.tayweid.io`); the zips and `latest.json` live at `<site>/app/`, and the app checks there for updates. |
 | `elsewhere` | A sentence the install line adds when run off macOS. |
 | `autosave` | `true` keeps the autosave record of every project a window is on (below). Knuth and Plass set it; ManimLive does not. |
@@ -166,6 +167,31 @@ That is why the item changes only what another app opens, one type at a
 time, and says the prompts are coming. Measured 2026-10-16 on macOS 26.6:
 a run for 87 of Knuth's types put up 87 prompts, and a call whose prompt is not
 accepted comes back as `NSCocoaErrorDomain 256`.
+
+## Commands
+
+An app can be a command too: with `commands` in its config, the built app
+carries a bin script per command (`Contents/Resources/bin/<name>`, written
+by `package.mjs` from `commands.js`) that runs the bundle's launcher as
+Node (`ELECTRON_RUN_AS_NODE=1`) on the command's script inside the page,
+`Contents/Resources/web/<main>` (or under the package's `web/`). So
+`plass export notes.md` runs Plass's own export on the app's own Electron
+and the page's own files, with nothing installed but the app; an app that
+has not got Electron yet completes itself first, as the launcher does for
+any launch. No window, no Dock entry, and the running app, if any, is not
+involved (a Node process never takes the single-instance lock).
+
+The install line puts the commands on PATH once the app is in place, by
+the script the app carries (`Contents/Resources/link-commands.sh <App.app>`,
+run again by `package.mjs --install`): a link to each bin script in a
+folder the user can write — the one holding the link from an earlier
+install, else the first of `/usr/local/bin`, `/opt/homebrew/bin` and
+`~/.local/bin` that is on PATH and writable, else `~/.local/bin`, made,
+with a line saying to add it to PATH. A file of the command's name that
+is not a link is left alone and said. The link follows the app: an update
+replaces the bundle in place, and the script resolves the link back to
+the bundle each run. `<PREFIX>_BIN` names the folder instead (the
+deploy's smoke test); the script reads it as `CLAERBOUT_BIN`.
 
 ## Updating
 
@@ -1088,7 +1114,12 @@ likewise), the close guard's decisions (`test/close-guard.test.mjs`, its
 I/O faked: the report, the sheet for each kind of save, a close settled
 every way, the window's close event, one settle per window, and the quit
 asking each window in turn, stopped by a Cancel, joined by a second quit,
-made a relaunch), Make `<Name>` the Default Editor… (`test/default-for.test.mjs`:
+made a relaunch), the commands (`test/commands.test.mjs`: the config's
+`commands` as read, a malformed one refused; the bin script run through
+a link in a bundle made there whose launcher is a script that prints what
+it was given; and `link-commands.sh` on such a bundle, linking into the
+folder named, the same again on a second run, a file of the name that is
+not a link left alone), Make `<Name>` the Default Editor… (`test/default-for.test.mjs`:
 the config's `defaultFor` as read, when the menu has the item, the ask and
 what is said after; and `launcher.swift` compiled into a bundle of its own
 and asked with `--check` about made-up extensions — never a change, which is
