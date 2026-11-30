@@ -1106,7 +1106,39 @@ picker, and answers `ok: true` only once the document is saved; above) and `relo
 a later version of each; `history {kind: 'inline' | 'toggle'}` (above);
 and to the History page, `history` and `rewind` (above).
 
+## The File menu
+
+New Document (⌘N; New Window until 0.2.23), Open… (⌘O) and Open Recent
+head the File menu, and all three work with no window open: on a Mac the
+app stays up, with its menu bar, after its last window closes. New
+Document opens a window on no file. Open… opens each chosen file in a
+window of its own, as a Finder open does (by path in the page's `?open=`,
+and dropped on the page too under `openBy: "drop"`). The accelerators are
+the menu's, so a page's own ⌘N or ⌘O handler never hears the key in the
+app.
+
+Open Recent (since 0.2.23) lists the last ten files a window has held,
+newest first: a file joins when a window takes it, by a Finder or menu
+open or the page's `open`, `saveAs` or `document` request. The shell
+keeps the list itself (`recentDocuments` in its preferences), because a
+page's own recents (Plass's are in IndexedDB) cannot be read when there
+is no page. A file that is gone is left out; two of one name show their
+folders; Clear Menu empties it. Picking one opens it as Open… would. The
+built app also tells macOS of each file (`app.addRecentDocument`), so the
+Dock icon's menu lists them too; a checkout does not, or every test's
+temporary file would land in Electron's own list.
+
 ## Testing here
+
+`CLAERBOUT_QUIET=1` runs any of these, and an app's own smoke test, on a
+Mac someone is working at: the windows are real and where they would be,
+but drawn clear, deaf to the mouse and shown without taking the keyboard,
+and the app is an accessory (no Dock icon, never frontmost). Since 0.2.23.
+
+`test/recent.mjs` drives the File menu on the fixture: New Document and
+Open Recent each open a window with none open and another with some, the
+list outlives a relaunch, leaves out a file that is gone, tells two of
+one name apart, and Clear Menu empties it.
 
 `npm test` runs the autosave tests (`test/autosave.test.mjs`, real git in
 temporary repositories), the history view's (`test/history.test.mjs`,

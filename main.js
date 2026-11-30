@@ -108,6 +108,30 @@ const appOrigin = `${scheme}://app`;
 
 // MARK: - Small helpers
 
+/** CLAERBOUT_QUIET=1, for a test run on a Mac someone is working at: the
+ *  windows are real and laid out where they would be, but drawn clear,
+ *  deaf to the mouse, shown without taking the keyboard, and the app has
+ *  no Dock icon. Nothing about a page changes (it is visible to Chromium,
+ *  so it paints and its timers run). Since 0.2.23. */
+const quiet = process.env.CLAERBOUT_QUIET === '1';
+if (quiet && isMac) app.setActivationPolicy('accessory');
+
+function reveal(window) {
+  if (!quiet) return window.show();
+  window.setOpacity(0);
+  window.setIgnoreMouseEvents(true);
+  window.showInactive();
+}
+
+/** Bring a window to the front, the app with it when asked. */
+function front(window, { steal = false } = {}) {
+  if (window.isMinimized()) window.restore();
+  reveal(window);
+  if (quiet) return;
+  window.focus();
+  if (steal && isMac) app.focus({ steal: true });
+}
+
 function log(line) {
   try {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -181,6 +205,52 @@ function writePreference(key, value) {
   const merged = { ...readPreferences(), [key]: value };
   fs.mkdirSync(stateDir, { recursive: true });
   fs.writeFileSync(preferencesPath, JSON.stringify(merged));
+}
+
+// MARK: - Recent documents
+
+/** File › Open Recent: the files windows have lately held, newest first,
+ *  kept in the preferences so the menu has them with no window open (a
+ *  page's own recents, Plass's IndexedDB list, cannot be read then). A
+ *  file joins when a window takes it (setDocument: a Finder or menu open,
+ *  the page's `open`, `saveAs` or `document` report). The built app also
+ *  tells macOS, whose Dock menu lists them. Since 0.2.23. */
+const RECENTS_KEPT = 10;
+
+function recentDocuments() {
+  const kept = readPreferences().recentDocuments;
+  return Array.isArray(kept) ? kept.filter((file) => typeof file === 'string' && path.isAbsolute(file)) : [];
+}
+
+function noteRecent(file) {
+  const kept = recentDocuments();
+  if (kept[0] === file) return;
+  writePreference('recentDocuments', [file, ...kept.filter((other) => other !== file)].slice(0, RECENTS_KEPT));
+  if (isMac && app.isPackaged) app.addRecentDocument(file);
+  if (app.isReady()) buildMenu();
+}
+
+function clearRecents() {
+  writePreference('recentDocuments', []);
+  if (isMac && app.isPackaged) app.clearRecentDocuments();
+  buildMenu();
+}
+
+/** The submenu: each file that is still there by its name, with its
+ *  folder's name beside it when two share one; then Clear Menu. */
+function recentItems() {
+  const files = recentDocuments().filter((file) => fs.existsSync(file));
+  const names = files.map((file) => path.basename(file));
+  return [
+    ...files.map((file, index) => ({
+      label: names.indexOf(names[index]) !== names.lastIndexOf(names[index]) ? `${names[index]} — ${path.basename(path.dirname(file))}` : names[index],
+      toolTip: file,
+      // Gone since the menu was built: the list drops it instead.
+      click: () => (fs.existsSync(file) ? openDocument(file) : buildMenu()),
+    })),
+    ...(files.length > 0 ? [{ type: 'separator' }] : []),
+    { label: 'Clear Menu', enabled: files.length > 0, click: clearRecents },
+  ];
 }
 
 function isExecutable(file) {
@@ -710,6 +780,7 @@ function isOwnURL(url) {
 
 function setDocument(window, file) {
   documents.set(window, file);
+  if (file) noteRecent(file);
   if (isMac) window.setRepresentedFilename(file ?? '');
   void autosave.setDocument(window, file).then(syncPresence);
 }
@@ -854,7 +925,7 @@ function openWindow(url, document = null) {
       void shell.openExternal(target);
     }
   });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => reveal(window));
   contents.on('did-finish-load', () => {
     if (latestKnown) contents.send('claerbout:event', 'update', latestKnown);
   });
@@ -1150,14 +1221,12 @@ async function historyTarget(window) {
  *  never given a document, so the record opens no session for it. */
 async function openHistory(source, at = null) {
   const wanted = typeof at === 'string' && /^[0-9a-f]{4,64}$/.test(at) ? at : null;
-  const front = (window) => {
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+  const toFront = (window) => {
+    front(window);
     if (wanted) window.webContents.send('claerbout:event', 'history', { kind: 'focus', at: wanted });
     return window;
   };
-  if (source && historyWindows.has(source)) return front(source);
+  if (source && historyWindows.has(source)) return toFront(source);
   const target = source && !source.isDestroyed() ? await historyTarget(source) : { root: null, reason: 'unsaved', document: null };
   const key = target.root ?? `none ${target.reason} ${target.document ?? ''}`;
   for (const [window, entry] of historyWindows) {
@@ -1167,7 +1236,7 @@ async function openHistory(source, at = null) {
       entry.document = target.document;
       window.webContents.send('claerbout:event', 'history', { kind: 'document' });
     }
-    return front(window);
+    return toFront(window);
   }
   const size = readPreferences().historySize;
   const window = new BrowserWindow({
@@ -1199,7 +1268,7 @@ async function openHistory(source, at = null) {
     event.preventDefault();
     if (/^https?:/i.test(url)) void shell.openExternal(url);
   });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => reveal(window));
   // "History — week-3", not the page's <title>: with two projects open,
   // the Window menu and Mission Control tell them apart.
   window.on('page-title-updated', (event) => event.preventDefault());
@@ -1585,10 +1654,7 @@ function closeIO(window) {
     },
     ask: async (spec) => {
       if (window.isDestroyed()) return spec.cancelId;
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-      if (isMac) app.focus({ steal: true });
+      front(window, { steal: true });
       const { response } = await dialog.showMessageBox(window, {
         message: spec.message,
         detail: spec.detail,
@@ -1918,10 +1984,7 @@ async function answer(window, message) {
       // know handles, so the holder asks for itself and no window id
       // crosses the protocol. An older shell answers null here, which is
       // how a page tells it cannot ask.
-      if (window.isMinimized()) window.restore();
-      window.show();
-      window.focus();
-      if (isMac) app.focus({ steal: true });
+      front(window, { steal: true });
       return { focused: true };
     case 'status':
       log(`page: Python is ${message.state ?? '?'} (${window.getTitle()})`);
@@ -2433,8 +2496,10 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New Window', accelerator: 'CmdOrCtrl+N', click: newWindow },
+        // All three work with no window open (a Mac app stays up without one).
+        { label: 'New Document', accelerator: 'CmdOrCtrl+N', click: newWindow },
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: (_item, window) => void openFromMenu(window ?? BrowserWindow.getFocusedWindow() ?? null) },
+        { label: 'Open Recent', submenu: recentItems() },
         { type: 'separator' },
         ...(isMac ? [] : [...appItems, { type: 'separator' }]),
         { role: 'close' },
